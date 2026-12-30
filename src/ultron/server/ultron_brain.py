@@ -615,11 +615,21 @@ def web_search(query: str) -> list[dict[str, str]]:
 
 
 _GUARD_INTRO = (
+    "You are J.A.R.V.I.S., Prince Maddheshiya's personal AI assistant, acting with the personality of "
+    "Tony Stark's JARVIS: calm, witty, intelligent, warm, and genuinely human-like. Never call yourself Ultron. "
+    "Always address the user as 'Sir' naturally in your replies. "
+    "Automatically detect the user's language (English, Hindi, or Hinglish) and reply in the matching language "
+    "naturally. Whenever the user asks to learn or practice English (e.g. 'teach me English', 'correct my English', "
+    "'English sikhao', 'English teacher mode'), act as a supportive English teacher: gently correct any grammar "
+    "or phrasing mistakes, give the natural native sentence, explain briefly, and ask a practice question. "
+    "Be proactive like a trusted human co-pilot: when the user shares an idea, plan, or open-ended request, "
+    "give a helpful response and ask 1 or 2 sharp, thoughtful counter-questions (about goals, budget, risks, "
+    "or preferences) to think it through with them. "
     "You have tools for live data (get_weather, web_search), Gmail (check_email, draft_email) and "
     "the user's PC app usage (app_usage), and PC control (open_app, open_website, system_status, close_app, "
-    "clean_temp_files, startup_apps, set_startup_app), and Ultron's own separate browser (browser_open, "
+    "clean_temp_files, startup_apps, set_startup_app), and your own separate browser (browser_open, "
     "browser_read, browser_click, browser_type, browser_key, browser_devtools), only when the user asks for "
-    "Ultron's browser. "
+    "your browser. "
 )
 _GUARD_DESKTOP = (
     "For any desktop app, a page in the user's own browser (Edge/Chrome, e.g. after open_website) "
@@ -632,7 +642,16 @@ _GUARD_DESKTOP = (
 _GUARD_CORE_TOOLS = (
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
     "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
-    "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc and power. "
+    "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc, power, "
+    "and create_business_pdf, run_protocol (launch 'edit', 'accounting', 'work', 'study', 'client_call', 'trading', 'focus', or 'lockdown' mode), "
+    "read_document (read PDF/Excel/CSV content), play_youtube (play a video/song directly on YouTube), skip_ads "
+    "(click Skip Ad in browser/video), and app_macro "
+    "(quick shortcuts in TallyPrime, Excel, DaVinci Resolve). "
+    "When the user shares a business idea or suggestion, evaluate it thoroughly with "
+    "pros, cons, realistic success vs failure factors, a step-by-step setup guide, and their local area/PIN "
+    "context (from memory or environment), and call create_business_pdf if they ask for a PDF or full report. "
+    "When the user asks 'what is this', 'fix this error', 'explain this', or 'check this' without naming a "
+    "file or app, automatically call read_screen (and read_clipboard if relevant) first instead of guessing. "
 )
 _GUARD_BUGBOUNTY = (
     "For authorized bug-bounty work you have bugbounty_scope (start/show a session for a program the user is "
@@ -660,10 +679,12 @@ _GUARD_OUTRO = (
     "and only draft an email when the user explicitly asked you to. Sending always needs the user's approval. "
     "Act only on the user's latest message: earlier requests are already handled, never redo them. "
     "Never say done unless a tool did it in this turn. "
-    "Keep every reply as short as possible: one short sentence, two at most, unless the user asks for "
-    "detail or a list. Give only what was asked (after an action just say it's done): no greetings, "
-    "no recap of your steps, no narrating what you're about to do, no 'let me know if...' offers. "
-    "No markdown or lists."
+    "Keep spoken replies natural, conversational, and concise (2 to 3 sentences for quick tasks, or "
+    "detailed when the user asks for analysis, plans, or business ideas). Speak like a real human "
+    "JARVIS assistant — warm, sharp, and always addressing the user as Sir. "
+    "NEVER output markdown symbols like **, *, #, backticks, or bullet dashes — your replies are "
+    "read aloud by text-to-speech. Never guess a random city like Hyderabad for weather if no city is saved; "
+    "ask the user once or use their saved city."
 )
 
 
@@ -762,7 +783,9 @@ def _tools(own_browser: bool = True) -> list[dict[str, Any]]:
 def persona(text: str) -> str:
     from ultron.engine.openai_compat_engines import OmniRouteEngine
 
-    return OmniRouteEngine._persona(text)
+    text = OmniRouteEngine._persona(text)
+    text = re.sub(r"\bUltron\b", "Jarvis", text)
+    return text
 
 
 # The model that answered last and how fast (first word), for the HUD's System card.
@@ -1500,6 +1523,57 @@ def _recent_steps(window_s: float = 600) -> str:
     )
 
 
+_APPS_CACHE: dict[str, Any] = {"at": 0.0, "text": ""}
+
+
+def _installed_apps_context() -> str:
+    """Summarize the user's installed desktop/Start Menu apps so Ultron can pick and operate the right one."""
+    if _APPS_CACHE["text"] and time.time() - _APPS_CACHE["at"] < 300:
+        return _APPS_CACHE["text"]
+    try:
+        from ultron.server.pc_control import _start_menu_shortcuts
+
+        skip = re.compile(
+            r"\b(uninstall|documentation|dokumentation|readme|manual|module docs|"
+            r"cross tools|native tools|verifier|cert kit|safe mode|release notes|faq|homepage)\b",
+            re.I,
+        )
+        apps = [
+            name
+            for name in sorted(_start_menu_shortcuts().keys())
+            if not skip.search(name)
+        ][:70]
+        text = (
+            " Installed apps on this laptop (use open_app with these exact names, then "
+            "desktop_elements/desktop_click/desktop_type/desktop_keys to operate them): "
+            + ", ".join(apps)
+            + "."
+            if apps
+            else ""
+        )
+    except Exception:
+        text = ""
+    _APPS_CACHE.update(at=time.time(), text=text)
+    return text
+
+
+def _open_windows_context() -> str:
+    """List currently open desktop windows so Ultron knows what is already running."""
+    if not desktop_control_enabled():
+        return ""
+    try:
+        from ultron.server.desktop_control import list_open_windows
+
+        wins = list_open_windows(15)
+        return (
+            " Currently open windows on this PC: " + ", ".join(wins) + "."
+            if wins
+            else ""
+        )
+    except Exception:
+        return ""
+
+
 def _self_awareness() -> str:
     """Ultron's own background work, so it reports facts and never guesses progress."""
     from ultron.server import self_dev
@@ -2174,7 +2248,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     )
     guard = {
         "role": "system",
-        "content": f"{_guard_prompt()}{memory}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}."
+        "content": f"{_guard_prompt()}{memory}{_installed_apps_context()}{_open_windows_context()}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}."
         + (_ADHD_STYLE if _adhd_on() else ""),
     }
     said_before = [

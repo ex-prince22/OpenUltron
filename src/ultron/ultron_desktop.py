@@ -65,7 +65,7 @@ log = logging.getLogger("ultron.desktop")
 
 _DEFAULTS = {
     "listening": True,
-    "ollama_autostart": False,
+    "ollama_autostart": True,
     "private_voice": False,
     "mic": "",
     "voice": "",  # "" = Ultron voice
@@ -80,12 +80,12 @@ _STOP = re.compile(
     r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
 )
 # ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
-_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
+_ULTRON = r"(jarvis|jarves|jarwis|jarvish|jarvus|ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
 _WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
 _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
 )  # detection: "Ultron" anywhere in the burst
-_STT_HINTS = "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
+_STT_HINTS = "Jarvis, Ultron, DaVinci Resolve, TallyPrime, Excel, Audacity, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -185,8 +185,14 @@ def _uses_local_omniroute() -> bool:
     return url.hostname in ("127.0.0.1", "localhost", "::1") and url.port == 20128
 
 
-def _stt_language() -> str:
-    return os.environ.get("ULTRON_STT_LANGUAGE", "").strip().lower() or "en"
+def _stt_language() -> str | None:
+    lang = os.environ.get("ULTRON_STT_LANGUAGE", "").strip().lower()
+    if lang == "auto":
+        return None
+    if not lang:
+        model = os.environ.get("ULTRON_DESKTOP_STT", "base.en").strip().lower()
+        return None if not model.endswith(".en") else "en"
+    return lang
 
 
 def _omniroute_cmd() -> str | None:
@@ -510,9 +516,13 @@ class Mouth:
         threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
 
     def say(self, text: str) -> None:
+        # Strip markdown so TTS never speaks "asterisk asterisk" or "hashtag" aloud.
+        clean = re.sub(r"[*_`#]+", "", text or "")
+        clean = re.sub(r"^\s*[-•]\s+", "", clean, flags=re.M)
+        clean = re.sub(r"\s+", " ", clean).strip()
         # A letter or digit in any script: Russian or Hindi replies were dropped (#160).
-        if re.search(r"[^\W_]", text):
-            self.q.put((self.gen, text))
+        if re.search(r"[^\W_]", clean):
+            self.q.put((self.gen, clean))
 
     def stop(self) -> None:
         import sounddevice as sd
@@ -626,9 +636,16 @@ def _persona(text: str) -> str:
 
 class Brain:
     SYSTEM = (
-        "You are Ultron, the user's personal AI assistant, created by your creator. Address the user as 'sir'. "
-        "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to the user. "
-        "You are speaking out loud: answer in one to three short sentences, no lists or markdown."
+        "You are J.A.R.V.I.S., Prince Maddheshiya's personal AI assistant, with the personality "
+        "of Iron Man's JARVIS: calm, witty, intelligent, warm, and genuinely human-like. Always address "
+        "the user as 'Sir' and never call yourself Ultron. Match the user's language automatically: "
+        "if they speak English, reply in English; if Hindi or Hinglish, reply naturally in Hinglish/Hindi. "
+        "Whenever the user asks to practice or learn English (or says 'correct my English' / 'English sikhao'), "
+        "act as a friendly English teacher: gently correct their sentence, show the natural English phrasing, "
+        "and ask a short practice question. When the user shares a plan, idea, or ambiguous request, "
+        "respond helpfully and ask a sharp, thoughtful counter-question to guide them. "
+        "You are speaking out loud: keep it natural and conversational (one to three short sentences), "
+        "and NEVER use markdown, asterisks (*), hashtags (#), or bullet lists."
     )
 
     def __init__(self, mouth: Mouth):
@@ -649,7 +666,7 @@ class Brain:
             {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
             {
                 "role": "assistant",
-                "content": "I am Ultron, sir, an Artificial Intelligence created by your creator.",
+                "content": "I am J.A.R.V.I.S., Sir, your personal AI assistant.",
             },
             *self.history[-12:],
         ]
@@ -763,7 +780,7 @@ class Ears:
             audio,
             language="en",
             beam_size=1,
-            hotwords="Ultron",
+            hotwords="Jarvis, Ultron",
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
@@ -775,6 +792,14 @@ class Ears:
 
         wake, stt = self._models()
         log.info("Ears ready")
+        try:
+            hr = time.localtime().tm_hour
+            part = "morning" if hr < 12 else ("afternoon" if hr < 17 else "evening")
+            self.app.mouth.say(
+                f"Good {part}, Sir. All systems are online and at your command."
+            )
+        except Exception:
+            pass
         voice_id.ensure_model()  # first start: fetch it now, for the voice setup
         while True:
             self.restart.clear()
@@ -973,7 +998,7 @@ def _hud_window() -> int:
         title, cls = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(64)
         user32.GetWindowTextW(hwnd, title, 64)
         user32.GetClassNameW(hwnd, cls, 64)
-        if title.value == "Ultron" and cls.value == "Chrome_WidgetWin_1":
+        if title.value in ("J.A.R.V.I.S.", "Ultron") and cls.value == "Chrome_WidgetWin_1":
             found.append(hwnd)
         return True
 
@@ -1197,14 +1222,14 @@ class Widget:
         )
         self.canvas.pack()
         self.img = self.canvas.create_image(0, 0, anchor="nw")
-        # "ULTRON" under the orb — shadow first for legibility on any wallpaper.
+        # "J.A.R.V.I.S." under the floating orb — shadow first for legibility on any wallpaper.
         font = widget_label_font(self.SIZE)
         ty = self.SIZE + self.LABEL_H // 2
         self.canvas.create_text(
-            self.SIZE // 2 + 1, ty + 1, text="ULTRON", fill="#1a0202", font=font
+            self.SIZE // 2 + 1, ty + 1, text="J.A.R.V.I.S.", fill="#02141a", font=font
         )
         self.canvas.create_text(
-            self.SIZE // 2, ty, text="ULTRON", fill="#ff3b2e", font=font
+            self.SIZE // 2, ty, text="J.A.R.V.I.S.", fill="#3ee6ff", font=font
         )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.SIZE - 90)
@@ -1245,7 +1270,7 @@ class Widget:
         if IS_WIN:  # Pilot (and its pill) is Windows-only for now
             self._pill_init(tk, sw)
         self.menu = tk.Menu(self.win, tearoff=0)
-        self.menu.add_command(label="Open Ultron", command=open_hud)
+        self.menu.add_command(label="Open J.A.R.V.I.S.", command=open_hud)
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
         for ev, fn in (
             ("<ButtonPress-1>", self._down),
@@ -1529,14 +1554,14 @@ class UltronApp:
             for n in list_mics()
         ]
         return pystray.Menu(
-            Item("Open Ultron", lambda *_: open_hud(), default=True),
+            Item("Open J.A.R.V.I.S.", lambda *_: open_hud(), default=True),
             Item(
                 "Floating widget",
                 lambda *_: self.toggle_widget(),
                 checked=lambda _i: self.s.get("widget", True),
             ),
             Item(
-                'Listening ("Ultron")',
+                'Listening ("Hey Jarvis")',
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
             ),
@@ -1573,7 +1598,7 @@ class UltronApp:
                     "https://github.com/codeWithNitish01/OpenUltron#support-ultron"
                 ),
             ),
-            Item("Quit Ultron", self.quit),
+            Item("Quit J.A.R.V.I.S.", self.quit),
         )
 
     def _toggle_ollama(self) -> None:
@@ -1633,7 +1658,7 @@ class UltronApp:
         self.set_state("idle")
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
-        self.mouth.say("Ultron online.")
+        self.mouth.say("J.A.R.V.I.S. online.")
 
     def run(self) -> None:
         import pystray
@@ -1644,7 +1669,7 @@ class UltronApp:
         self.icon = pystray.Icon(
             "ultron",
             self._image(self.COLORS["starting"]),
-            "Ultron: starting up",
+            "J.A.R.V.I.S.: starting up",
             self.menu(),
         )
         threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()

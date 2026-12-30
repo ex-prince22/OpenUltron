@@ -511,6 +511,33 @@ def _front() -> int:
     return found[0] if found else fg
 
 
+def list_open_windows(limit: int = 20) -> list[str]:
+    """Titles of all visible, non-minimized top-level windows currently open on the PC."""
+    titles: list[str] = []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def each(hwnd: int, _lp: int) -> bool:
+        if (
+            _user32.IsWindowVisible(hwnd)
+            and not _user32.IsIconic(hwnd)
+            and not _user32.GetWindowLongW(hwnd, -20) & 0x80
+            and not _ours(hwnd)
+        ):
+            n = _user32.GetWindowTextLengthW(hwnd)
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                _user32.GetWindowTextW(hwnd, buf, n + 1)
+                t = buf.value.strip()
+                if t and t not in titles:
+                    titles.append(t[:80])
+                    if len(titles) >= limit:
+                        return False
+        return True
+
+    _user32.EnumWindows(each, 0)
+    return titles
+
+
 def app_window(app: str) -> int | None:
     """The app's own window if it is already open (never a browser tab that only
     mentions it), so "open Calculator" can reuse it instead of starting another."""

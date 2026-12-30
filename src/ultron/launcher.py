@@ -40,8 +40,8 @@ EARS_GRACE_S = 45  # after the server is up, how long to wait for the microphone
 # desktop.log lines worth showing while starting, as plain progress.
 _PROGRESS = {
     "Starting OmniRoute": "Starting OmniRoute (model router)...",
-    "Starting Ultron server": "Starting the Ultron server...",
-    "Starting Ultron HUD": "Starting the Ultron window...",
+    "Starting Ultron server": "Starting the J.A.R.V.I.S. server...",
+    "Starting Ultron HUD": "Starting the J.A.R.V.I.S. window...",
     "Ears ready": "Microphone ready.",
 }
 _LINE = re.compile(r"^\S+ \S+ (?P<level>[A-Z]+) (?P<name>[\w.]+): (?P<msg>.*)$")
@@ -166,6 +166,32 @@ def check_local(keys: dict[str, str]) -> list[Check]:
     saved = keys.get("OLLAMA_HOST", "")
     url = first_run.ollama_url(saved or None)
     models = first_run.ollama_models(url)
+    if models is None and ("localhost" in url or "127.0.0.1" in url):
+        import shutil
+        import subprocess
+        import time
+
+        if shutil.which("ollama"):
+            flags = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "DETACHED_PROCESS", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            )
+            try:
+                subprocess.Popen(
+                    ["ollama", "serve"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    creationflags=flags,
+                )
+                for _ in range(10):
+                    time.sleep(0.5)
+                    models = first_run.ollama_models(url)
+                    if models is not None:
+                        break
+            except Exception:
+                pass
     if models is None:
         found.append(
             Check(

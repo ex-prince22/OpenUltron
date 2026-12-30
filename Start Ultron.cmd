@@ -6,7 +6,7 @@ rem   Start Ultron.cmd --setup    change your AI, keys and extras
 rem   Start Ultron.cmd --no-start setup and checks only
 rem   Start Ultron.cmd --shortcut add the Desktop and Start Menu shortcuts
 rem This window says what is wrong if Ultron can't start, and stays open so you can read it.
-title Ultron
+title J.A.R.V.I.S.
 cd /d "%~dp0"
 
 if not exist ".venv\Scripts\python.exe" (

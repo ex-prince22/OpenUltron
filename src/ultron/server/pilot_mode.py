@@ -59,7 +59,7 @@ wait MS                         at most 3000
 say "short reply"               tell the user something (one sentence)
 done "summary"                  the request is finished: one short sentence
 
-Rules: type numbers and text rather than clicking keys one by one. Only act on what is
+Rules: type numbers and text rather than clicking keys one by one. If the user asks to act on an app or website (like YouTube, Chrome, Notepad) that is NOT the active window on screen, call `open "website_or_app"` first. Only act on what is
 in the list or clearly on screen. The list is in the order the items appear, top to
 bottom, so "the 6th item" is the sixth one in it, headings included. Write every step
 you can do on this screen at once. After one that opens a new window or page, stop: you
@@ -74,7 +74,15 @@ type "2+3="
 Next screen text "Display is 5". Your reply:
 done "2 plus 3 is 5."
 Never close, delete or change anything the request didn't ask for.
-Never type passwords, PINs or card numbers. If you can't do it, say why, then done."""
+Never type passwords, PINs or card numbers. If you can't do it, say why, then done.
+
+Expert App Shortcuts (use `press` / `type` directly instead of hunting menus):
+- DaVinci Resolve: `b` (blade), `a` (select), `ctrl+b` (split clip at playhead), `space` (play/pause), `j`/`k`/`l` (shuttle), `shift+delete` (ripple delete), `ctrl+z` (undo), `shift+4` (Edit), `shift+6` (Color), `shift+8` (Deliver/Export).
+- Audacity: `space` (play/stop), `ctrl+i` (split), `delete` (remove selection), `ctrl+z` (undo), `ctrl+shift+e` (export).
+- Excel: `ctrl+g` (Go To cell), `tab`/`enter` (move/confirm), `alt+=` (AutoSum), `ctrl+shift+l` (filter), `ctrl+s` (save); type formulas like `=SUM(A1:A10)` directly.
+- Word & PowerPoint: `ctrl+b`/`i`/`u` (format), `ctrl+h` (find/replace), `ctrl+m` (new slide), `f5` (slideshow), `ctrl+s` (save).
+- TallyPrime: `v` (Vouchers), `f4` (Contra), `f5` (Payment), `f6` (Receipt), `f7` (Journal), `f8` (Sales), `f9` (Purchase), `a` (Alter), `c` (Create), `d` (Display Reports), `b` (Balance Sheet), `p` (Profit & Loss), `alt+g` (Go To), `ctrl+a` (Save/Accept), `escape` (back).
+- Chrome / Edge: `ctrl+l` (address bar), `ctrl+t` (new tab), `ctrl+w` (close tab), `ctrl+tab` (next tab), `ctrl+f` (find)."""
 
 _CMD = re.compile(
     r"^(?P<cmd>open|click|point|type|press|scroll|wait|say|done)\b\s*(?P<rest>.*)$",
@@ -621,6 +629,16 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
             _status("looking")
             _cursor(state="thinking", verb="", label="looking", typed="")
             screen, opened = _screen(conv, run_tool, opened), ""
+            open_wins = (
+                desktop_control.list_open_windows()
+                if hasattr(desktop_control, "list_open_windows")
+                else []
+            )
+            wins_note = (
+                f"\n\nOpen windows on PC right now: {', '.join(open_wins)}"
+                if open_wins
+                else ""
+            )
             # Act in the window just read, even if another one jumps in front meanwhile.
             m = _WINDOW.search(screen)
             app = json.loads(f'"{m[1]}"') if m else ""
@@ -630,6 +648,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
                     "role": "user",
                     "content": f"Request: {said}\n\nDone so far:\n"
                     + ("\n".join(done_lines[-12:]) or "(nothing yet)")
+                    + wins_note
                     + f"\n\nScreen now:\n{screen}",
                 },
             ]

@@ -329,12 +329,16 @@ def _start_menu_shortcuts() -> dict[str, Path]:
         Path(os.environ.get("ProgramData", r"C:\ProgramData"))
         / r"Microsoft\Windows\Start Menu\Programs",
         Path(os.environ.get("APPDATA", "")) / r"Microsoft\Windows\Start Menu\Programs",
+        Path.home() / "Desktop",
+        Path.home() / "OneDrive" / "Desktop",
+        Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "Desktop",
     ]
     found: dict[str, Path] = {}
     for root in roots:
         if root.exists():
-            for lnk in root.rglob("*.lnk"):
-                found.setdefault(lnk.stem.lower(), lnk)
+            for ext in ("*.lnk", "*.url"):
+                for lnk in root.rglob(ext):
+                    found.setdefault(lnk.stem.lower(), lnk)
     return found
 
 

@@ -178,6 +178,83 @@ TOOLS = [
         {"action": {"type": "string", "enum": ["sleep", "restart", "shut down"]}},
         ["action"],
     ),
+    _fn(
+        "create_business_pdf",
+        "Create a formatted PDF report for any business idea or suggestion, covering "
+        "overview, pros, cons, success/failure verdict & risks, step-by-step setup guide, "
+        "and location-specific notes. Saves to Documents/Ultron Reports.",
+        {
+            "title": _S,
+            "summary": _S,
+            "pros": _S,
+            "cons": _S,
+            "verdict": _S,
+            "setup_guide": _S,
+            "location_notes": _S,
+        },
+        ["title", "pros", "cons", "verdict", "setup_guide"],
+    ),
+    _fn(
+        "run_protocol",
+        "Activate a JARVIS workspace protocol/mode ('edit' for DaVinci Resolve + Audacity, "
+        "'accounting' for TallyPrime + Excel, 'work' for VS Code + Terminal, 'study' for OneNote + Chrome, "
+        "'client_call' for Zoom + OneNote, 'trading' for Chrome + Excel, 'focus' to mute/dim, "
+        "'lockdown' to minimize all windows, mute audio, and lock PC).",
+        {
+            "mode": {
+                "type": "string",
+                "enum": [
+                    "edit",
+                    "accounting",
+                    "work",
+                    "study",
+                    "client_call",
+                    "trading",
+                    "focus",
+                    "lockdown",
+                ],
+            }
+        },
+        ["mode"],
+    ),
+    _fn(
+        "read_document",
+        "Read text or table data from a PDF, Excel (.xlsx), CSV, or text document in "
+        "Desktop/Documents/Downloads (pass 'number' from last find_files, or 'name' and optional 'folder').",
+        {"number": _I, "name": _S, "folder": _S},
+    ),
+    _fn(
+        "play_youtube",
+        "Search YouTube for a video, podcast, or song and open the top match directly in the browser to play.",
+        {"query": _S},
+        ["query"],
+    ),
+    _fn(
+        "skip_ads",
+        "Find and click a 'Skip Ad' / 'Skip Ads' / 'Skip' button in the active browser or video window.",
+    ),
+    _fn(
+        "app_macro",
+        "Run a one-shot expert keyboard macro in an open app: "
+        "tally_sales, tally_purchase, tally_payment, tally_receipt, excel_autosum, excel_filter, "
+        "davinci_split, davinci_deliver.",
+        {
+            "macro": {
+                "type": "string",
+                "enum": [
+                    "tally_sales",
+                    "tally_purchase",
+                    "tally_payment",
+                    "tally_receipt",
+                    "excel_autosum",
+                    "excel_filter",
+                    "davinci_split",
+                    "davinci_deliver",
+                ],
+            }
+        },
+        ["macro"],
+    ),
 ]
 NAMES = {t["function"]["name"] for t in TOOLS}
 
@@ -322,11 +399,41 @@ def _kv(key: str, value: str | None = None) -> str | None:
         return row[0] if row else None
 
 
+_ALERT_AT: dict[str, float] = {}
+
+
+def _check_system_alerts() -> None:
+    """Proactive JARVIS suit-style alerts for low battery or critical memory usage."""
+    import psutil
+
+    now = time.time()
+    bat = psutil.sensors_battery()
+    if (
+        bat is not None
+        and not bat.power_plugged
+        and bat.percent <= 20
+        and now - _ALERT_AT.get("battery", 0.0) > 1800
+    ):
+        _ALERT_AT["battery"] = now
+        push_event(
+            "alert",
+            f"Sir, battery power is down to {int(bat.percent)} percent. I recommend plugging in the charger.",
+        )
+    mem = psutil.virtual_memory()
+    if mem.percent >= 92 and now - _ALERT_AT.get("ram", 0.0) > 1800:
+        _ALERT_AT["ram"] = now
+        push_event(
+            "alert",
+            f"Sir, memory usage has reached {int(mem.percent)} percent. Would you like me to close unused apps?",
+        )
+
+
 def _scheduler() -> None:
     """Fire due reminders and the daily morning brief (checked every 15 s)."""
     brief_at = os.environ.get("ULTRON_BRIEF_TIME", "08:00")
     while True:
         try:
+            _check_system_alerts()
             with _lock, db() as con:
                 due = con.execute(
                     "SELECT id, text FROM reminders WHERE done=0 AND due<=?",
@@ -344,14 +451,20 @@ def _scheduler() -> None:
             if (
                 brief_at
                 and f"{now:%H:%M}" >= brief_at
-                and now.hour < 12
+                and now.hour >= 6
                 and _kv("brief_sent") != today
             ):
                 _kv("brief_sent", today)
                 from ultron.server import ultron_brain
 
                 text, _ = ultron_brain.reply(
-                    "brief", [{"role": "user", "content": "Give me my morning brief."}]
+                    "brief",
+                    [
+                        {
+                            "role": "user",
+                            "content": f"Give me a natural spoken daily brief for {now:%A %d %B %Y, %I:%M %p}. Do not use any markdown or asterisks.",
+                        }
+                    ],
                 )
                 text = ultron_brain.persona(text)
                 push_event("brief", text)
@@ -652,6 +765,113 @@ def _clipboard() -> str:
 # -- dispatcher ------------------------------------------------------------------------
 
 
+def _esc_html(text: str) -> str:
+    return (
+        str(text or "")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def _lines_html(text: str) -> str:
+    items = [
+        re.sub(r"^\s*[-*•\d.)]+\s*", "", line).strip()
+        for line in str(text or "").splitlines()
+        if line.strip()
+    ]
+    if not items:
+        return "<p>—</p>"
+    return "<ul>" + "".join(f"<li>{_esc_html(item)}</li>" for item in items) + "</ul>"
+
+
+def _render_business_pdf(args: dict[str, Any]) -> Path:
+    import tempfile
+
+    title = str(args.get("title") or "Business Idea Report").strip()
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", title).strip("_")[:48] or "business_report"
+    out_dir = _HOME / "Documents" / "Ultron Reports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    pdf_path = out_dir / f"{slug}_{stamp}.pdf"
+
+    creator = os.environ.get("ULTRON_CREATOR", "Prince Maddheshiya").strip()
+    city = os.environ.get("ULTRON_HOME_CITY", "").strip()
+    pin = os.environ.get("ULTRON_PIN_CODE", "").strip()
+    loc_badge = " · ".join(p for p in (city, f"PIN {pin}" if pin else "") if p)
+
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{_esc_html(title)}</title>
+<style>
+  @page {{ size: A4; margin: 16mm; }}
+  body {{ font-family: 'Segoe UI', Arial, sans-serif; color: #1a1d24; line-height: 1.5; margin: 0; }}
+  .header {{ background: #14171f; color: #fff; padding: 20px 24px; border-radius: 10px; border-left: 6px solid #ff2a1f; margin-bottom: 18px; }}
+  .header h1 {{ margin: 0 0 6px; font-size: 22px; }}
+  .meta {{ font-size: 12px; color: #cbd5e1; }}
+  .card {{ border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; margin-bottom: 14px; page-break-inside: avoid; }}
+  .card h2 {{ margin: 0 0 8px; font-size: 15px; color: #0f172a; text-transform: uppercase; letter-spacing: .5px; }}
+  .grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }}
+  .pros {{ border-left: 4px solid #16a34a; background: #f0fdf4; }}
+  .cons {{ border-left: 4px solid #dc2626; background: #fef2f2; }}
+  .verdict {{ border-left: 4px solid #2563eb; background: #eff6ff; }}
+  ul {{ margin: 6px 0 0 18px; padding: 0; }}
+  li {{ margin-bottom: 5px; font-size: 13.5px; }}
+  p {{ margin: 0; font-size: 13.5px; white-space: pre-wrap; }}
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1>{_esc_html(title)}</h1>
+    <div class="meta">Prepared by Ultron for {_esc_html(creator)} · {datetime.now():%d %b %Y, %I:%M %p}{(' · ' + _esc_html(loc_badge)) if loc_badge else ''}</div>
+  </div>
+  {f'<div class="card"><h2>Overview</h2><p>{_esc_html(args["summary"])}</p></div>' if args.get("summary") else ''}
+  <div class="grid">
+    <div class="card pros"><h2>Pros (Advantages)</h2>{_lines_html(args.get("pros", ""))}</div>
+    <div class="card cons"><h2>Cons (Risks &amp; Challenges)</h2>{_lines_html(args.get("cons", ""))}</div>
+  </div>
+  <div class="card verdict"><h2>Success vs Failure Verdict</h2><p>{_esc_html(args.get("verdict", ""))}</p></div>
+  <div class="card"><h2>Step-by-Step Setup Guide</h2>{_lines_html(args.get("setup_guide", ""))}</div>
+  {f'<div class="card"><h2>Location &amp; Market Notes</h2><p>{_esc_html(args["location_notes"])}</p></div>' if args.get("location_notes") else ''}
+</body>
+</html>"""
+
+    edge_paths = [
+        Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+        Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+    ]
+    edge = next((p for p in edge_paths if p.exists()), None)
+    if edge is None:
+        html_path = pdf_path.with_suffix(".html")
+        html_path.write_text(html, encoding="utf-8")
+        return html_path
+
+    with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False, encoding="utf-8") as tmp:
+        tmp.write(html)
+        tmp_path = Path(tmp.name)
+    try:
+        subprocess.run(
+            [
+                str(edge),
+                "--headless",
+                "--disable-gpu",
+                "--no-pdf-header-footer",
+                f"--print-to-pdf={pdf_path}",
+                tmp_path.as_uri(),
+            ],
+            capture_output=True,
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=True,
+        )
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    return pdf_path
+
+
 def run(name: str, args: dict[str, Any], said: str) -> Any:
     if name == "remember":
         fact = re.sub(r"\s+", " ", str(args.get("fact", ""))).strip()[:300]
@@ -910,6 +1130,161 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             "action": "power",
             "args": {"action": action},
         }
+
+    if name == "create_business_pdf":
+        out_path = _render_business_pdf(args)
+        open_path(str(out_path))
+        return f"Saved business report PDF to {out_path} and opened it."
+
+    if name == "run_protocol":
+        from ultron.server import pc_control
+
+        mode = str(args.get("mode", "")).strip().lower()
+        protocols = {
+            "edit": ["davinci resolve", "audacity 4.0"],
+            "accounting": ["tallyprime", "excel", "google chrome"],
+            "work": ["visual studio code", "windows powershell"],
+            "study": ["onenote", "google chrome"],
+            "client_call": ["zoom workplace", "onenote"],
+            "trading": ["google chrome", "excel"],
+        }
+        if mode == "client_call":
+            media_control("set_volume", 80)
+        if mode == "focus":
+            set_brightness(60)
+            media_control("mute")
+            return "Focus Protocol activated, Sir. Brightness set to 60% and audio muted."
+        if mode == "lockdown":
+            subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "(New-Object -ComObject Shell.Application).MinimizeAll()",
+                ],
+                capture_output=True,
+                timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            media_control("mute")
+            ctypes.windll.user32.LockWorkStation()
+            return "Lockdown Protocol activated, Sir. All windows minimized, audio muted, and PC locked."
+        apps = protocols.get(mode)
+        if not apps:
+            return "Available protocols are edit, accounting, work, focus, and lockdown."
+        opened = [pc_control.run("open_app", {"name": a}, said) for a in apps]
+        return f"{mode.title()} Protocol activated, Sir: " + "; ".join(opened)
+
+    if name == "read_document":
+        p: Path | None = None
+        if args.get("number"):
+            n = int(args["number"])
+            if 1 <= n <= len(_LAST_FILES):
+                p = _LAST_FILES[n - 1]
+        if p is None:
+            hits = find_files(
+                name=str(args.get("name", "") or ""),
+                folder=str(args.get("folder", "") or ""),
+            )
+            _LAST_FILES[:] = hits
+            p = hits[0] if hits else None
+        if p is None or not p.exists():
+            return "I couldn't find that document in your folders, Sir."
+        if _SECRET_FILE.search(p.name.lower()) or looks_secret(p.name):
+            return "I don't read secret or credential files."
+        ext = p.suffix.lower()
+        try:
+            if ext == ".pdf":
+                from pypdf import PdfReader
+
+                reader = PdfReader(str(p))
+                text = "\n".join(
+                    (page.extract_text() or "") for page in reader.pages[:12]
+                ).strip()
+            elif ext in (".xlsx", ".xlsm"):
+                import openpyxl
+
+                wb = openpyxl.load_workbook(str(p), read_only=True, data_only=True)
+                lines: list[str] = []
+                for sheet in wb.sheetnames[:3]:
+                    ws = wb[sheet]
+                    lines.append(f"[Sheet: {sheet}]")
+                    for idx, row in enumerate(ws.iter_rows(values_only=True)):
+                        if idx >= 50:
+                            break
+                        vals = [str(c) if c is not None else "" for c in row[:12]]
+                        if any(vals):
+                            lines.append(" | ".join(vals))
+                wb.close()
+                text = "\n".join(lines).strip()
+            elif ext in (".csv", ".tsv", ".txt", ".md", ".json", ".log"):
+                text = p.read_text(encoding="utf-8", errors="replace")[:8000]
+            else:
+                return f"Unsupported document format {ext} for reading; I can open it with open_file instead."
+        except Exception as exc:
+            return f"Couldn't read {p.name}: {exc}"
+        return {
+            "file": p.name,
+            "content": (text or "(no extractable text found)")[:6000],
+        }
+
+    if name == "play_youtube":
+        q = str(args.get("query", "")).strip()[:200]
+        if not q:
+            return "What would you like me to play on YouTube, Sir?"
+        url = f"https://www.youtube.com/results?search_query={quote(q)}"
+        try:
+            r = httpx.get(
+                url,
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=10,
+                follow_redirects=True,
+            )
+            m = re.search(r'"videoId":"([a-zA-Z0-9_-]{11})"', r.text)
+            if m:
+                watch = f"https://www.youtube.com/watch?v={m.group(1)}"
+                webbrowser.open(watch)
+                return f"Playing top YouTube result for {q}, Sir."
+        except Exception:
+            pass
+        webbrowser.open(url)
+        return f"Opened YouTube search for {q}, Sir."
+
+    if name == "skip_ads":
+        from ultron.server import desktop_control
+
+        for app_try in ("", "Edge", "Chrome"):
+            for label in ("Skip Ad", "Skip Ads", "Skip", "Skip intro"):
+                res = desktop_control.run(
+                    "desktop_click", {"name": label, "app": app_try}, said
+                )
+                if isinstance(res, str) and not res.startswith(
+                    ("I couldn't", "I can't", "No window")
+                ):
+                    return "Skipped the ad, Sir."
+        return "I couldn't find a Skip Ad button on screen right now, Sir."
+
+    if name == "app_macro":
+        from ultron.server import desktop_control
+
+        macro = str(args.get("macro", "")).strip().lower()
+        macros = {
+            "tally_sales": ("TallyPrime", ["v", "f8"]),
+            "tally_purchase": ("TallyPrime", ["v", "f9"]),
+            "tally_payment": ("TallyPrime", ["v", "f5"]),
+            "tally_receipt": ("TallyPrime", ["v", "f6"]),
+            "excel_autosum": ("Excel", ["alt+="]),
+            "excel_filter": ("Excel", ["ctrl+shift+l"]),
+            "davinci_split": ("DaVinci Resolve", ["ctrl+b"]),
+            "davinci_deliver": ("DaVinci Resolve", ["shift+8"]),
+        }
+        spec = macros.get(macro)
+        if not spec:
+            return "Unknown macro."
+        app_name, keys = spec
+        for k in keys:
+            desktop_control.run("desktop_keys", {"keys": k, "app": app_name}, said)
+        return f"Executed {macro} in {app_name}, Sir."
 
     return f"Unknown assistant tool {name}"
 
