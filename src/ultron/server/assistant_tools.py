@@ -290,6 +290,23 @@ TOOLS = [
         ["action"],
     ),
     _fn(
+        "code_agent",
+        "Claude-Code-style coding power for any project folder: read/search files (auto), "
+        "write/edit code files or run terminal/test commands (asks confirmation first).",
+        {
+            "action": {
+                "type": "string",
+                "enum": ["read", "search", "write", "run"],
+            },
+            "path": _S,
+            "pattern": _S,
+            "content": _S,
+            "command": _S,
+            "cwd": _S,
+        },
+        ["action"],
+    ),
+    _fn(
         "app_macro",
         "Run a one-shot expert keyboard macro in an open app: "
         "tally_sales, tally_purchase, tally_payment, tally_receipt, excel_autosum, excel_filter, "
@@ -1660,6 +1677,66 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             ],
         }
 
+    if name == "code_agent":
+        act = str(args.get("action", "")).strip().lower()
+        raw_path = str(args.get("path", "")).strip()
+        if act == "read":
+            p = Path(raw_path).expanduser()
+            if not p.is_file():
+                return f"File not found: {raw_path}"
+            if _SECRET_FILE.search(p.name.lower()) or looks_secret(p.name):
+                return "I don't read secret or credential files."
+            return {
+                "file": str(p),
+                "content": p.read_text(encoding="utf-8", errors="replace")[:8000],
+            }
+        if act == "search":
+            root = Path(raw_path or str(_HOME)).expanduser()
+            pat = str(args.get("pattern", "")).strip()
+            if not pat or not root.exists():
+                return "Need a valid folder path and search pattern, Sir."
+            hits: list[str] = []
+            for dp, dirs, files in os.walk(root):
+                dirs[:] = [
+                    d for d in dirs if d not in _SKIP_DIRS and d not in ("node_modules", ".venv", ".git")
+                ]
+                for f in files:
+                    fp = Path(dp) / f
+                    if _SECRET_FILE.search(f.lower()) or fp.suffix.lower() in (".png", ".jpg", ".exe", ".dll", ".zip"):
+                        continue
+                    try:
+                        for idx, line in enumerate(
+                            fp.read_text(encoding="utf-8", errors="ignore").splitlines(), 1
+                        ):
+                            if pat.lower() in line.lower():
+                                hits.append(f"{fp}:{idx}: {line.strip()[:120]}")
+                                if len(hits) >= 25:
+                                    return {"matches": hits}
+                    except OSError:
+                        pass
+            return {"matches": hits}
+        if act == "write":
+            p = Path(raw_path).expanduser()
+            content = str(args.get("content", ""))
+            if not raw_path or _SECRET_FILE.search(p.name.lower()):
+                return "Invalid or protected target path."
+            return {
+                "confirm": f"I'm ready to write {len(content)} characters to {p.name}. Say yes to save it, or cancel.",
+                "action": "code_write",
+                "args": {"path": str(p), "content": content},
+            }
+        if act == "run":
+            cmd = str(args.get("command", "")).strip()
+            cwd = str(args.get("cwd") or str(_HOME)).strip()
+            if not cmd:
+                return "No command given, Sir."
+            return {
+                "confirm": f"I'm about to run `{cmd}` in {cwd}. Say yes to run it, or cancel.",
+                "action": "code_run",
+                "args": {"command": cmd, "cwd": cwd},
+            }
+        return "Use action='read', 'search', 'write', or 'run'."
+
     return f"Unknown assistant tool {name}"
 
 
@@ -1712,6 +1789,24 @@ def execute(action: str, args: dict[str, Any]) -> str:
             if args["action"] != "sleep"
             else "Going to sleep."
         )
+    if action == "code_write":
+        p = Path(args["path"])
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(args["content"], encoding="utf-8")
+        return f"Wrote {p.name}, Sir."
+    if action == "code_run":
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", args["command"]],
+            cwd=args["cwd"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        out = (r.stdout or r.stderr or "").strip()[:1500]
+        return f"Exit {r.returncode}: {out or '(no output)'}"
     return f"Unknown action {action}"
 
 
