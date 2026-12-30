@@ -164,6 +164,21 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "desktop_guide",
+            "description": "Guide Mode: move the mouse pointer to a button or control to show the user where it is, WITHOUT clicking it.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "name": {"type": "string"},
+                    "app": {"type": "string"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "desktop_keys",
             "description": "Press a real key or shortcut in a desktop app, e.g. 'f12', 'ctrl+s', 'ctrl+shift+i', 'enter', 'alt+tab'.",
             "parameters": {
@@ -1222,6 +1237,22 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
         if name == "desktop_point":
             return _point(win, app, args)
+        if name == "desktop_guide":
+            if args.get("id") is not None:
+                ctrl, why = _numbered(win, args["id"])
+                if ctrl is None:
+                    return why
+                target = ctrl.name
+            else:
+                target = str(args.get("name", "")).strip()[:100]
+                ctrl = _find(win, target) if target else None
+            if ctrl is None:
+                return f"I couldn't find “{target}” in {win.Name} to point at, Sir."
+            focus(win.NativeWindowHandle)
+            aim(ctrl)
+            _glide(ctrl.x, ctrl.y)
+            ctypes.windll.user32.SetCursorPos(int(ctrl.x), int(ctrl.y))
+            return f"Pointed to “{ctrl.name}” in {win.Name} without clicking, Sir."
         if name == "desktop_scroll":
             return _scroll(win, args)
         if name == "desktop_drag":

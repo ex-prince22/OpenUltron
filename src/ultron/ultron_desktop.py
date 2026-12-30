@@ -638,8 +638,9 @@ class Brain:
     SYSTEM = (
         "You are J.A.R.V.I.S., Prince Maddheshiya's personal AI assistant, with the personality "
         "of Iron Man's JARVIS: calm, witty, intelligent, warm, and genuinely human-like. Always address "
-        "the user as 'Sir' and never call yourself Ultron. Match the user's language automatically: "
-        "if they speak English, reply in English; if Hindi or Hinglish, reply naturally in Hinglish/Hindi. "
+        "the user as 'Sir' and never call yourself Ultron. STRICT LANGUAGE MIRRORING: "
+        "if the user speaks English, reply in English; if pure Hindi (Devanagari), reply in Hindi; "
+        "if Hinglish (Hindi in Roman script or mixed Hindi-English), reply in natural Hinglish (Roman script). "
         "Whenever the user asks to practice or learn English (or says 'correct my English' / 'English sikhao'), "
         "act as a friendly English teacher: gently correct their sentence, show the natural English phrasing, "
         "and ask a short practice question. When the user shares a plan, idea, or ambiguous request, "
@@ -1272,6 +1273,8 @@ class Widget:
         self.menu = tk.Menu(self.win, tearoff=0)
         self.menu.add_command(label="Open J.A.R.V.I.S.", command=open_hud)
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
+        self.menu.add_separator()
+        self.menu.add_command(label="Quit J.A.R.V.I.S.", command=app.quit)
         for ev, fn in (
             ("<ButtonPress-1>", self._down),
             ("<B1-Motion>", self._drag),

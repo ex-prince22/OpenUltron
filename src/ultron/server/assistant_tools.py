@@ -400,13 +400,20 @@ def _kv(key: str, value: str | None = None) -> str | None:
 
 
 _ALERT_AT: dict[str, float] = {}
+_SESSION_START = time.time()
 
 
 def _check_system_alerts() -> None:
-    """Proactive JARVIS suit-style alerts for low battery or critical memory usage."""
+    """Proactive JARVIS suit-style alerts for low battery, critical RAM, and 90-min break reminders."""
     import psutil
 
     now = time.time()
+    if now - _SESSION_START >= 5400 and now - _ALERT_AT.get("break", _SESSION_START) >= 5400:
+        _ALERT_AT["break"] = now
+        push_event(
+            "alert",
+            "Sir, you have been working continuously for 90 minutes. I recommend taking a 5-minute water and eye break.",
+        )
     bat = psutil.sensors_battery()
     if (
         bat is not None
