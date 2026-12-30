@@ -234,6 +234,20 @@ TOOLS = [
         "Find and click a 'Skip Ad' / 'Skip Ads' / 'Skip' button in the active browser or video window.",
     ),
     _fn(
+        "take_screenshot",
+        "Capture the full screen as a PNG in Pictures/Screenshots, copy it to clipboard, and open it.",
+    ),
+    _fn(
+        "organize_downloads",
+        "Sort loose files in the Downloads folder into PDFs, Images, Videos, Documents, Archives, and Installers (asks first).",
+    ),
+    _fn(
+        "save_note",
+        "Save a quick note, summary, or clipboard text to Documents/Ultron Notes as a Markdown file.",
+        {"title": _S, "content": _S},
+        ["title", "content"],
+    ),
+    _fn(
         "app_macro",
         "Run a one-shot expert keyboard macro in an open app: "
         "tally_sales, tally_purchase, tally_payment, tally_receipt, excel_autosum, excel_filter, "
@@ -1293,6 +1307,53 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             desktop_control.run("desktop_keys", {"keys": k, "app": app_name}, said)
         return f"Executed {macro} in {app_name}, Sir."
 
+    if name == "take_screenshot":
+        from PIL import ImageGrab
+
+        shot_dir = _HOME / "Pictures" / "Screenshots"
+        shot_dir.mkdir(parents=True, exist_ok=True)
+        out = shot_dir / f"Jarvis_Screenshot_{datetime.now():%Y%m%d_%H%M%S}.png"
+        img = ImageGrab.grab(all_screens=True)
+        img.save(str(out))
+        subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                f"Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('{out}'))",
+            ],
+            capture_output=True,
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return f"Screenshot saved to {out} and copied to your clipboard, Sir."
+
+    if name == "organize_downloads":
+        dl = _HOME / "Downloads"
+        files = [p for p in dl.iterdir() if p.is_file() and not p.name.startswith(".")]
+        if not files:
+            return "Your Downloads folder is already clean, Sir."
+        return {
+            "confirm": f"I found {len(files)} files in Downloads to sort into PDFs, Images, Videos, Documents, Archives, and Installers. Say yes to organize them, or cancel.",
+            "action": "organize_downloads",
+            "args": {"count": len(files)},
+        }
+
+    if name == "save_note":
+        title = str(args.get("title") or "Quick Note").strip()[:80]
+        content = str(args.get("content") or "").strip()
+        if not content:
+            return "What should I write in the note, Sir?"
+        notes_dir = _HOME / "Documents" / "Ultron Notes"
+        notes_dir.mkdir(parents=True, exist_ok=True)
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", title).strip("_")[:48] or "note"
+        note_path = notes_dir / f"{slug}_{datetime.now():%Y%m%d_%H%M%S}.md"
+        note_path.write_text(
+            f"# {title}\n_{datetime.now():%d %b %Y, %I:%M %p}_\n\n{content}\n",
+            encoding="utf-8",
+        )
+        return f"Saved note to {note_path}, Sir."
+
     return f"Unknown assistant tool {name}"
 
 
@@ -1308,6 +1369,31 @@ def execute(action: str, args: dict[str, Any]) -> str:
             return f"{dest.name} already exists in {args['to']}; I didn't overwrite it."
         shutil.move(str(src), str(dest))
         return f"Moved {src.name} to {args['to']}."
+    if action == "organize_downloads":
+        dl = _HOME / "Downloads"
+        buckets = {
+            "PDFs": {".pdf"},
+            "Images": {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"},
+            "Videos": {".mp4", ".mkv", ".mov", ".avi", ".webm"},
+            "Documents": {".docx", ".doc", ".xlsx", ".xls", ".pptx", ".csv", ".txt", ".md"},
+            "Archives": {".zip", ".rar", ".7z", ".tar", ".gz"},
+            "Installers": {".exe", ".msi", ".msix"},
+        }
+        moved = 0
+        for p in list(dl.iterdir()):
+            if not p.is_file() or p.name.startswith(".") or _SECRET_FILE.search(p.name.lower()):
+                continue
+            ext = p.suffix.lower()
+            folder = next((k for k, exts in buckets.items() if ext in exts), None)
+            if not folder:
+                continue
+            dest_dir = dl / folder
+            dest_dir.mkdir(exist_ok=True)
+            target = dest_dir / p.name
+            if not target.exists():
+                shutil.move(str(p), str(target))
+                moved += 1
+        return f"Organized {moved} files in Downloads, Sir."
     if action == "power":
         cmd = {
             "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
