@@ -278,6 +278,18 @@ TOOLS = [
         ["minutes"],
     ),
     _fn(
+        "expense_tracker",
+        "Track expenses and monthly subscriptions in INR/Rs (action='add', 'summary', 'subscriptions', 'delete').",
+        {
+            "action": _S,
+            "amount": {"type": "number"},
+            "category": _S,
+            "note": _S,
+            "recurring": {"type": "boolean"},
+        },
+        ["action"],
+    ),
+    _fn(
         "app_macro",
         "Run a one-shot expert keyboard macro in an open app: "
         "tally_sales, tally_purchase, tally_payment, tally_receipt, excel_autosum, excel_filter, "
@@ -457,6 +469,13 @@ def _check_system_alerts() -> None:
         push_event(
             "alert",
             "Sir, you have been working continuously for 90 minutes. I recommend taking a 5-minute water and eye break.",
+        )
+    hr = datetime.now().hour
+    if 0 <= hr < 4 and now - _SESSION_START >= 1200 and now - _ALERT_AT.get("late", 0.0) >= 7200:
+        _ALERT_AT["late"] = now
+        push_event(
+            "alert",
+            "It's past midnight, Sir. Shall I save a quick note of where you left off so you can wrap up?",
         )
     bat = psutil.sensors_battery()
     if (
@@ -1572,6 +1591,74 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             )
         media_control("mute")
         return f"Deep work session started for {mins} minutes on '{goal}', Sir. Audio muted; I'll check in at {due:%I:%M %p}."
+
+    if name == "expense_tracker":
+        act = str(args.get("action", "summary")).strip().lower()
+        amt = float(args.get("amount") or 0)
+        cat = str(args.get("category") or "general").strip()[:60]
+        note = str(args.get("note") or "").strip()[:120]
+        rec = 1 if args.get("recurring") else 0
+        with _lock, db() as con:
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, amount REAL, category TEXT, note TEXT, recurring INTEGER, ts REAL)"
+            )
+            if act == "add":
+                if amt <= 0:
+                    return "Please tell me the amount in rupees, Sir."
+                con.execute(
+                    "INSERT INTO expenses (amount, category, note, recurring, ts) VALUES (?,?,?,?,?)",
+                    (amt, cat, note, rec, time.time()),
+                )
+                kind = "recurring subscription" if rec else "expense"
+                return f"Logged {kind}: ₹{amt:,.0f} under {cat}{f' ({note})' if note else ''}, Sir."
+            if act == "subscriptions":
+                rows = con.execute(
+                    "SELECT id, amount, category, note FROM expenses WHERE recurring=1 ORDER BY id DESC"
+                ).fetchall()
+                total = sum(r[1] for r in rows)
+                return {
+                    "monthly_subscriptions_inr": round(total, 2),
+                    "items": [
+                        {"id": i, "amount_inr": a, "category": c, "note": n}
+                        for i, a, c, n in rows
+                    ],
+                }
+            if act == "delete":
+                if note:
+                    n = con.execute(
+                        "DELETE FROM expenses WHERE note LIKE ? OR category LIKE ?",
+                        (f"%{note}%", f"%{note}%"),
+                    ).rowcount
+                else:
+                    n = con.execute(
+                        "DELETE FROM expenses WHERE id=(SELECT MAX(id) FROM expenses)"
+                    ).rowcount
+                return f"Removed {n} expense entry(s), Sir."
+            month_start = datetime.now().replace(
+                day=1, hour=0, minute=0, second=0, microsecond=0
+            ).timestamp()
+            rows = con.execute(
+                "SELECT amount, category, note, recurring, ts FROM expenses WHERE ts>=? ORDER BY ts DESC",
+                (month_start,),
+            ).fetchall()
+        total = sum(r[0] for r in rows)
+        by_cat: dict[str, float] = {}
+        for a, c, _n, _r, _t in rows:
+            by_cat[c] = round(by_cat.get(c, 0.0) + a, 2)
+        return {
+            "this_month_total_inr": round(total, 2),
+            "by_category": by_cat,
+            "recent": [
+                {
+                    "amount_inr": a,
+                    "category": c,
+                    "note": n,
+                    "recurring": bool(r),
+                    "when": f"{datetime.fromtimestamp(t):%d %b}",
+                }
+                for a, c, n, r, t in rows[:8]
+            ],
+        }
 
     return f"Unknown assistant tool {name}"
 
