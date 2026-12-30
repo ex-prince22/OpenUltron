@@ -98,6 +98,12 @@ def _accepts_reasoning_effort(url: str, headers: dict[str, str]) -> bool:
 
 def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     """(chat URL, headers, model): OmniRoute, or the provider ULTRON_PROVIDER names."""
+    if model == "__nvidia_fallback__":
+        from ultron.server.cloud_router import _load_keys
+
+        base, key_name, default = PROVIDERS["nvidia"]
+        key = os.environ.get(key_name) or _load_keys().get(key_name, "")
+        return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, default
     name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
     if name not in PROVIDERS:
         key = os.environ.get("OMNIROUTE_API_KEY", "").strip()
@@ -1175,13 +1181,27 @@ def _chat_stream(  # -> Generator[str, None, dict]
     except Exception as exc:
         if content or calls:
             raise
-        if model != CLOUD_MODEL:
+        if model != CLOUD_MODEL and model != "__nvidia_fallback__":
             _say_route("cloud", f"{model} failed ({exc}); asking {CLOUD_MODEL}")
             return (
                 yield from _chat_stream(
                     _unsigned(messages), own_browser, CLOUD_MODEL, effort
                 )
             )
+        if (
+            model != "__nvidia_fallback__"
+            and os.environ.get("ULTRON_PROVIDER", "").strip().lower() == "gemini"
+        ):
+            from ultron.server.cloud_router import _load_keys
+
+            nv_key = os.environ.get("NVIDIA_API_KEY") or _load_keys().get("NVIDIA_API_KEY", "")
+            if nv_key:
+                _say_route("cloud", f"Gemini failed ({exc}); falling back to NVIDIA")
+                return (
+                    yield from _chat_stream(
+                        _unsigned(messages), own_browser, "__nvidia_fallback__", effort, local_down=local_down
+                    )
+                )
         if (
             not headers
             and url == f"{OMNIROUTE}/v1/chat/completions"
