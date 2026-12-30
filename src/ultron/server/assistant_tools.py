@@ -248,6 +248,14 @@ TOOLS = [
         ["title", "content"],
     ),
     _fn(
+        "app_mastery",
+        "Get expert shortcuts and workflows for any desktop app (action='lookup', 'learn', or 'list'). "
+        "Always call this before operating complex apps like DaVinci Resolve, TallyPrime, Excel, Word, "
+        "PowerPoint, VS Code, Audacity, VLC, or Zoom, or to save a new app workflow the user teaches.",
+        {"action": _S, "app": _S, "skill": _S},
+        ["action"],
+    ),
+    _fn(
         "app_macro",
         "Run a one-shot expert keyboard macro in an open app: "
         "tally_sales, tally_purchase, tally_payment, tally_receipt, excel_autosum, excel_filter, "
@@ -1353,6 +1361,71 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             encoding="utf-8",
         )
         return f"Saved note to {note_path}, Sir."
+
+    if name == "app_mastery":
+        act = str(args.get("action", "lookup")).strip().lower()
+        app_q = str(args.get("app", "")).strip()
+        skill_txt = str(args.get("skill", "")).strip()[:400]
+        playbooks = {
+            "davinci resolve": "Pages: Shift+2 Cut, Shift+4 Edit, Shift+5 Fusion, Shift+6 Color, Shift+7 Fairlight, Shift+8 Deliver. Timeline: Space play/pause, J/K/L shuttle, B blade, A select, Ctrl+B split at playhead, Shift+Delete ripple delete, I/O mark in/out, Ctrl+Z undo, Ctrl+S save, Ctrl+M render.",
+            "tallyprime": "Gateway: V Vouchers, A Alter, C Create, D Display Reports, B Balance Sheet, P Profit & Loss. Vouchers: F4 Contra, F5 Payment, F6 Receipt, F7 Journal, F8 Sales, F9 Purchase. Actions: F2 Date, Alt+F2 Period, Alt+G Go To, Alt+K Company, Ctrl+A Accept/Save, Ctrl+P Print, Ctrl+E Export, Esc Back.",
+            "excel": "Navigation: Ctrl+G Go To cell, Ctrl+Arrow jump edge, Tab/Enter move. Formulas: start with '=' e.g. =SUM(A1:A10), Alt+= AutoSum. Data/Format: Ctrl+Shift+L Filter, Ctrl+T Table, Ctrl+1 Format Cells, Alt+W+F+F Freeze Panes, Ctrl+S Save.",
+            "word": "Format: Ctrl+B/I/U Bold/Italic/Underline, Ctrl+Alt+1/2/3 Headings, Ctrl+E Center, Ctrl+L Left. Edit: Ctrl+H Find/Replace, Ctrl+Enter Page Break, Ctrl+A Select All, Ctrl+S Save, Ctrl+P Print.",
+            "powerpoint": "Slides: Ctrl+M New Slide, Ctrl+D Duplicate, F5 Start Slideshow, Shift+F5 From Current Slide, Ctrl+S Save.",
+            "libreoffice": "Calc/Writer/Impress: Ctrl+S Save, Ctrl+H Find/Replace, Ctrl+P Print, F5 Navigator/Slideshow, Ctrl+Shift+L Filter (Calc).",
+            "visual studio code": "Ctrl+Shift+P Command Palette, Ctrl+P Quick Open file, Ctrl+` Toggle Terminal, Ctrl+Shift+F Search in project, Shift+Alt+F Format file, Ctrl+S Save, F5 Run/Debug.",
+            "audacity": "Space Play/Stop, Ctrl+I Split clip, Delete Remove selection, Ctrl+1/2/3 Zoom In/Normal/Out, Ctrl+Shift+E Export audio, Ctrl+Z Undo.",
+            "vlc media player": "Space Play/Pause, F Fullscreen, M Mute, Ctrl+Up/Down Volume, Alt+Left/Right Jump 10s, ]/[ Speed up/down, S Snapshot.",
+            "zoom workplace": "Alt+A Mute/Unmute mic, Alt+V Start/Stop video, Alt+S Share screen, Alt+H Chat, Alt+U Participants, Alt+Q Leave.",
+            "chrome": "Ctrl+L Address bar, Ctrl+T New tab, Ctrl+W Close tab, Ctrl+Tab Next tab, Ctrl+Shift+T Reopen closed tab, Ctrl+H History, Ctrl+J Downloads, F12 DevTools.",
+            "microsoft edge": "Ctrl+L Address bar, Ctrl+T New tab, Ctrl+W Close tab, Ctrl+Tab Next tab, Ctrl+Shift+T Reopen closed tab, Ctrl+H History, Ctrl+J Downloads, F12 DevTools.",
+            "file explorer": "Alt+D Address bar, Ctrl+Shift+N New folder, F2 Rename, Alt+Enter Properties, Ctrl+F Search, Backspace Up folder.",
+        }
+        with _lock, db() as con:
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS app_skills (app TEXT, skill TEXT, ts REAL, PRIMARY KEY(app, skill))"
+            )
+            if act == "learn":
+                if not app_q or not skill_txt:
+                    return "Tell me the app name and the workflow or shortcut to learn, Sir."
+                con.execute(
+                    "INSERT OR IGNORE INTO app_skills (app, skill, ts) VALUES (?,?,?)",
+                    (app_q.lower(), skill_txt, time.time()),
+                )
+                return f"Learned new {app_q} skill: {skill_txt}"
+            if act == "list":
+                custom = [
+                    r[0]
+                    for r in con.execute(
+                        "SELECT DISTINCT app FROM app_skills ORDER BY app"
+                    )
+                ]
+                return {
+                    "built_in_mastery": sorted(playbooks.keys()),
+                    "custom_learned_apps": custom,
+                }
+            # lookup
+            low = app_q.lower()
+            matched = [
+                f"{k}: {v}"
+                for k, v in playbooks.items()
+                if low in k or k in low
+            ]
+            rows = con.execute(
+                "SELECT skill FROM app_skills WHERE app LIKE ? ORDER BY ts DESC LIMIT 10",
+                (f"%{low}%",),
+            ).fetchall()
+            custom_skills = [r[0] for r in rows]
+            if not matched and not custom_skills:
+                return (
+                    f"No saved playbook for '{app_q}' yet, Sir. Open {app_q} and use "
+                    "desktop_elements to inspect its live menus, or teach me with app_mastery action='learn'."
+                )
+            return {
+                "app": app_q,
+                "mastery_playbook": matched,
+                "custom_learned": custom_skills,
+            }
 
     return f"Unknown assistant tool {name}"
 
