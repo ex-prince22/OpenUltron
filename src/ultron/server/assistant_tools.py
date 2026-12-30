@@ -256,6 +256,28 @@ TOOLS = [
         ["action"],
     ),
     _fn(
+        "suit_diagnostic",
+        "Run a full JARVIS hardware and system diagnostic (CPU, RAM, GPU, battery, disk, internet).",
+    ),
+    _fn(
+        "project_tracker",
+        "Track ongoing projects and tasks (action='add', 'update', 'list', 'done').",
+        {"action": _S, "name": _S, "status": _S},
+        ["action"],
+    ),
+    _fn(
+        "write_clipboard",
+        "Copy text onto the Windows clipboard (use after polishing or translating clipboard text).",
+        {"text": _S},
+        ["text"],
+    ),
+    _fn(
+        "deep_work",
+        "Start a Pomodoro / deep-work focus session for 'minutes' (mutes audio and sets a voice check-in reminder).",
+        {"minutes": _I, "goal": _S},
+        ["minutes"],
+    ),
+    _fn(
         "app_macro",
         "Run a one-shot expert keyboard macro in an open app: "
         "tally_sales, tally_purchase, tally_payment, tally_receipt, excel_autosum, excel_filter, "
@@ -1426,6 +1448,130 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 "mastery_playbook": matched,
                 "custom_learned": custom_skills,
             }
+
+    if name == "suit_diagnostic":
+        import shutil
+        import psutil
+
+        cpu = psutil.cpu_percent(interval=0.2)
+        mem = psutil.virtual_memory()
+        disk = shutil.disk_usage(str(_HOME))
+        bat = psutil.sensors_battery()
+        gpu_info = "unavailable"
+        try:
+            import pynvml
+
+            pynvml.nvmlInit()
+            h = pynvml.nvmlDeviceGetHandleByIndex(0)
+            g_name = pynvml.nvmlDeviceGetName(h)
+            if isinstance(g_name, bytes):
+                g_name = g_name.decode()
+            mi = pynvml.nvmlDeviceGetMemoryInfo(h)
+            temp = pynvml.nvmlDeviceGetTemperature(h, 0)
+            gpu_info = f"{g_name} ({mi.used / 1e9:.1f}/{mi.total / 1e9:.1f} GB VRAM, {temp}C)"
+        except Exception:
+            pass
+        online = False
+        try:
+            httpx.head("https://1.1.1.1", timeout=2)
+            online = True
+        except Exception:
+            pass
+        return {
+            "cpu_percent": round(cpu, 1),
+            "ram": f"{mem.used / 1e9:.1f}/{mem.total / 1e9:.1f} GB ({mem.percent}%)",
+            "disk_free_gb": round(disk.free / 1e9, 1),
+            "battery": (
+                f"{int(bat.percent)}% ({'charging' if bat.power_plugged else 'on battery'})"
+                if bat
+                else "AC power"
+            ),
+            "gpu": gpu_info,
+            "internet": "online" if online else "offline",
+        }
+
+    if name == "project_tracker":
+        act = str(args.get("action", "list")).strip().lower()
+        pname = str(args.get("name", "")).strip()[:100]
+        pstatus = str(args.get("status", "in progress")).strip()[:200]
+        with _lock, db() as con:
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS projects (name TEXT PRIMARY KEY, status TEXT, updated REAL)"
+            )
+            if act == "add":
+                if not pname:
+                    return "What is the project name, Sir?"
+                con.execute(
+                    "INSERT OR REPLACE INTO projects (name, status, updated) VALUES (?,?,?)",
+                    (pname, pstatus or "in progress", time.time()),
+                )
+                return f"Project '{pname}' logged ({pstatus}), Sir."
+            if act == "update":
+                if not pname:
+                    return "Which project should I update, Sir?"
+                n = con.execute(
+                    "UPDATE projects SET status=?, updated=? WHERE name LIKE ?",
+                    (pstatus, time.time(), f"%{pname}%"),
+                ).rowcount
+                return (
+                    f"Updated '{pname}' to: {pstatus}."
+                    if n
+                    else f"No project named '{pname}' found, Sir."
+                )
+            if act == "done":
+                n = con.execute(
+                    "UPDATE projects SET status='completed', updated=? WHERE name LIKE ?",
+                    (time.time(), f"%{pname}%"),
+                ).rowcount
+                return (
+                    f"Marked '{pname}' as completed, Sir."
+                    if n
+                    else f"No project named '{pname}' found, Sir."
+                )
+            rows = con.execute(
+                "SELECT name, status, updated FROM projects ORDER BY updated DESC LIMIT 20"
+            ).fetchall()
+        return {
+            "projects": [
+                {
+                    "name": n,
+                    "status": s,
+                    "updated": f"{datetime.fromtimestamp(u):%d %b %H:%M}",
+                }
+                for n, s, u in rows
+            ]
+        }
+
+    if name == "write_clipboard":
+        text = str(args.get("text", ""))
+        if not text:
+            return "Nothing to copy to clipboard, Sir."
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
+            input=text,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=True,
+        )
+        return "Copied polished text to your clipboard, Sir."
+
+    if name == "deep_work":
+        mins = max(1, min(int(args.get("minutes") or 45), 180))
+        goal = str(args.get("goal") or "deep work session").strip()[:120]
+        due = datetime.now() + timedelta(minutes=mins)
+        with _lock, db() as con:
+            con.execute(
+                "INSERT INTO reminders (due, text) VALUES (?,?)",
+                (
+                    due.timestamp(),
+                    f"Deep work complete ({mins} min on {goal}). Shall we log progress or take a 5-minute break, Sir?",
+                ),
+            )
+        media_control("mute")
+        return f"Deep work session started for {mins} minutes on '{goal}', Sir. Audio muted; I'll check in at {due:%I:%M %p}."
 
     return f"Unknown assistant tool {name}"
 
